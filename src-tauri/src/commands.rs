@@ -118,6 +118,8 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
     cmd.arg("--config").arg(&yaml).arg("--port").arg(cfg.port.to_string())
         .envs(secrets_v)
         .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| {
