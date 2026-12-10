@@ -80,6 +80,8 @@ npm install
 cargo tauri dev
 ```
 
+Pour un build isolé sous Windows, indiquez `frontendDist` comme chemin relatif au dossier `src-tauri` : un chemin absolu avec une lettre de lecteur peut être interprété comme une URL et empêcher l'interface de se charger.
+
 ---
 
 ## Connecter l'application à Cline (VS Code)
