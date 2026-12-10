@@ -23,10 +23,10 @@ Au premier lancement, l'application initialise un profil prêt à l'emploi basé
 
 | Alias dans Cline | Fournisseur | Modèle LiteLLM | Variable d'environnement | RPM indicatif | Rôle |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `code-gratuit` | Google AI Studio | `gemini/gemini-2.5-flash` | `GEMINI_API_KEY` | 10 | Pool principal (rotation) |
+| `code-gratuit` | Google AI Studio | `gemini/gemini-2.5-flash-lite` | `GEMINI_API_KEY` | 10 | Pool principal (rotation) |
 | `code-gratuit` | Mistral AI | `mistral/codestral-latest` | `MISTRAL_API_KEY` | 15 | Pool principal (rotation) |
-| `code-gratuit` | Groq | `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` | 30 | Pool principal (rotation) |
-| `code-secours` | Cerebras | `cerebras/llama-3.3-70b` | `CEREBRAS_API_KEY` | 30 | Fallback en cas de saturation |
+| `code-gratuit` | Groq | `groq/openai/gpt-oss-120b` | `GROQ_API_KEY` | 30 | Pool principal (rotation) |
+| `code-secours` | Cerebras | `cerebras/gpt-oss-120b` | `CEREBRAS_API_KEY` | 30 | Fallback en cas de saturation |
 
 > **Note :** Il vous suffit de renseigner les clés API que vous possédez et d'activer les entrées correspondantes dans l'interface. Les entrées désactivées ne sont pas incluses dans le `config.yaml` généré.
 

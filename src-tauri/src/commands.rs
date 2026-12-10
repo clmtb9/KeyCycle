@@ -119,9 +119,12 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
     let bin = if cfg.litellm_path.trim().is_empty() { "litellm".to_string() } else { cfg.litellm_path.clone() };
 
     let mut cmd = Command::new(&bin);
-    cmd.arg("--config").arg(&yaml).arg("--port").arg(cfg.port.to_string())
+    cmd.arg("--config").arg(&yaml).arg("--host").arg("127.0.0.1").arg("--port").arg(cfg.port.to_string())
         .envs(secrets_v)
+        .env("LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY", "true")
         .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| {

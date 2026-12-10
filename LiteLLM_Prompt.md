@@ -6,10 +6,10 @@ Tu es un développeur senior Rust + Front-end léger. Construis le MVP complet d
   - Les clés API ne doivent **jamais** être écrites en clair dans `config.yaml` ni dans le fichier de configuration JSON de l'application.
   - Génère `api_key: os.environ/<VAR_NAME>` dans `config.yaml` et injecte les secrets lus depuis `keyring` uniquement dans les variables d'environnement du sous-processus `litellm` au démarrage.
 - **Configuration par défaut pré-remplie :** Au premier lancement (si aucun fichier de configuration n'existe dans `app_data_dir`), initialise 4 entrées désactivées par défaut prêtes à être activées :
-  1. `model_name: code-gratuit` | `gemini/gemini-2.5-flash` | env `GEMINI_API_KEY` | `rpm: 10`
+  1. `model_name: code-gratuit` | `gemini/gemini-2.5-flash-lite` | env `GEMINI_API_KEY` | `rpm: 10`
   2. `model_name: code-gratuit` | `mistral/codestral-latest` | env `MISTRAL_API_KEY` | `rpm: 15`
-  3. `model_name: code-gratuit` | `groq/llama-3.3-70b-versatile` | env `GROQ_API_KEY` | `rpm: 30`
-  4. `model_name: code-secours` | `cerebras/llama-3.3-70b` | env `CEREBRAS_API_KEY` | `rpm: 30`
+  3. `model_name: code-gratuit` | `groq/openai/gpt-oss-120b` | env `GROQ_API_KEY` | `rpm: 30`
+  4. `model_name: code-secours` | `cerebras/gpt-oss-120b` | env `CEREBRAS_API_KEY` | `rpm: 30`
   Avec `router_settings` configuré sur :
   - `routing_strategy: simple-shuffle`
   - `num_retries: 2`
