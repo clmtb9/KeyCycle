@@ -1,0 +1,96 @@
+# LiteLLM Local Router (Desktop App pour Cline)
+
+Application desktop légère construite avec **Tauri v2** et un front-end léger pour configurer, lancer, surveiller et arrêter un proxy **LiteLLM** en local (`http://localhost:4000`).
+
+Conçue spécifiquement pour le codage en mode agentique avec **Cline**, l'application fait tourner automatiquement plusieurs clés API gratuites avec équilibrage de charge, gestion du *cooldown* et bascule automatique (*fallback*) en cas d'erreur de quota (`429 Too Many Requests`).
+
+---
+
+## Fonctionnalités principales
+
+* **Contrôle en un clic :** Démarrage, arrêt et redémarrage propre du serveur proxy LiteLLM depuis une interface légère.
+* **Rotation & Fallbacks automatiques :** Regroupe plusieurs fournisseurs gratuits sous un même alias de modèle (`code-gratuit`) et bascule automatiquement vers un modèle de secours (`code-secours`) en cas de limite de requêtes atteinte (`429`).
+* **Sécurité des clés API (Trousseau système) :** Les clés API sont enregistrées dans le trousseau sécurisé de votre système d'exploitation (*Keychain* sur macOS, *Credential Manager* sur Windows, *Secret Service* sur Linux) via la crate Rust `keyring`. Elles ne sont **jamais** écrites en clair dans `config.yaml`, mais injectées dynamiquement dans les variables d'environnement du processus `litellm` au démarrage.
+* **Console de logs filtrée en direct :** Suivi temps réel des appels API avec filtre rapide sur les erreurs `429`, les mises en *cooldown* et les bascules de modèles.
+* **Cycle de vie propre :** Vérifie la disponibilité du port `4000` avant le lancement et arrête automatiquement le sous-processus `litellm` à la fermeture de l'application pour éviter tout processus orphelin.
+* **Intégration Cline immédiate :** Bouton de copie rapide de l'URL locale (`http://localhost:4000/v1`).
+
+---
+
+## Configuration par défaut pré-remplie
+
+Au premier lancement, l'application initialise un profil prêt à l'emploi basé sur 4 fournisseurs gratuits :
+
+| Alias dans Cline | Fournisseur | Modèle LiteLLM | Variable d'environnement | RPM indicatif | Rôle |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `code-gratuit` | Google AI Studio | `gemini/gemini-2.5-flash` | `GEMINI_API_KEY` | 10 | Pool principal (rotation) |
+| `code-gratuit` | Mistral AI | `mistral/codestral-latest` | `MISTRAL_API_KEY` | 15 | Pool principal (rotation) |
+| `code-gratuit` | Groq | `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` | 30 | Pool principal (rotation) |
+| `code-secours` | Cerebras | `cerebras/llama-3.3-70b` | `CEREBRAS_API_KEY` | 30 | Fallback en cas de saturation |
+
+> **Note :** Il vous suffit de renseigner les clés API que vous possédez et d'activer les entrées correspondantes dans l'interface. Les entrées désactivées ne sont pas incluses dans le `config.yaml` généré.
+
+---
+
+## Architecture du projet
+
+```text
+litellm-desktop-router/
+├── src/                        # Front-end léger (Svelte / TypeScript + Vite)
+│   ├── components/             # Header statut, gestionnaire de clés/fallbacks, console logs
+│   └── App.svelte              # Vue principale et écoute des événements Tauri
+├── src-tauri/                  # Backend natif Rust (Tauri v2)
+│   ├── capabilities/
+│   │   └── default.json        # Permissions explicites Tauri v2
+│   └── src/
+│       ├── main.rs             # Point d'entrée et nettoyage à la fermeture (ExitRequested)
+│       ├── commands.rs         # Commandes invoke (start, stop, health, config, secrets)
+│       ├── config_gen.rs       # Génération du config.yaml (os.environ/...)
+│       └── secrets.rs          # Lecture/écriture sécurisée dans le trousseau OS (keyring)
+├── package.json
+└── README.md
+```
+
+---
+
+## Prérequis
+
+1. **Python 3.10+** et **LiteLLM Proxy** installés sur votre machine :
+   ```bash
+   uv tool install 'litellm[proxy]'
+   # ou : pip install 'litellm[proxy]'
+   ```
+2. **Rust & prérequis système Tauri v2** (pour compiler ou lancer en mode développement).
+3. Au moins une clé API gratuite (Google AI Studio, Mistral AI, Groq ou Cerebras).
+
+---
+
+## Installation et lancement (Développement)
+
+```bash
+# 1. Installer les dépendances front-end
+npm install
+
+# 2. Lancer l'application desktop en mode développement
+cargo tauri dev
+```
+
+---
+
+## Connecter l'application à Cline (VS Code)
+
+1. Ouvrez **LiteLLM Local Router**, renseignez vos clés API dans le panneau **Fournisseurs** et cliquez sur **Démarrer**.
+2. Cliquez sur **Copier l'URL Cline** (`http://localhost:4000/v1`).
+3. Dans VS Code, ouvrez les paramètres de **Cline** (*Settings*) :
+   * **API Provider :** `OpenAI Compatible`
+   * **Base URL :** `http://localhost:4000/v1`
+   * **API Key :** `sk-local` (n'importe quelle valeur non vide)
+   * **Model ID :** `code-gratuit`
+4. Lancez une tâche dans Cline : les requêtes passent désormais par votre proxy local avec bascule automatique en cas de limite de quota.
+
+---
+
+## Sécurité
+
+* Aucune clé API n'est stockée dans le dépôt Git ni dans le fichier `config.yaml` généré (`api_key: os.environ/<NOM_VARIABLE>`).
+* Les secrets sont conservés dans le gestionnaire d'identifiants natif de votre système d'exploitation et transmis uniquement en mémoire aux variables d'environnement du processus enfant `litellm`.

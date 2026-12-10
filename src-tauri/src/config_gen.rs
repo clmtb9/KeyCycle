@@ -51,7 +51,7 @@ impl Default for RouterConfig {
                 m("gemini", "code-gratuit", "gemini/gemini-2.5-flash", "GEMINI_API_KEY", 10),
                 m("mistral", "code-gratuit", "mistral/codestral-latest", "MISTRAL_API_KEY", 15),
                 m("groq", "code-gratuit", "groq/llama-3.3-70b-versatile", "GROQ_API_KEY", 30),
-                m("cerebras", "code-secours", "cerebras/llama3.3-70b", "CEREBRAS_API_KEY", 30),
+                m("cerebras", "code-secours", "cerebras/llama-3.3-70b", "CEREBRAS_API_KEY", 30),
             ],
             routing_strategy: "simple-shuffle".into(),
             num_retries: 2,
@@ -61,6 +61,17 @@ impl Default for RouterConfig {
             fallbacks: vec![Fallback { from: "code-gratuit".into(), to: vec!["code-secours".into()] }],
         }
     }
+}
+
+pub fn migrate_legacy_cerebras_model(cfg: &mut RouterConfig) -> bool {
+    let mut migrated = false;
+    for model in &mut cfg.models {
+        if model.id == "cerebras" && model.litellm_model == "cerebras/llama3.3-70b" {
+            model.litellm_model = "cerebras/llama-3.3-70b".into();
+            migrated = true;
+        }
+    }
+    migrated
 }
 
 pub fn config_json_path(dir: &Path) -> PathBuf { dir.join("router_config.json") }
@@ -121,4 +132,27 @@ pub fn generate_yaml(dir: &Path, cfg: &RouterConfig) -> Result<PathBuf, String> 
     let p = config_yaml_path(dir);
     fs::write(&p, yaml).map_err(|e| e.to_string())?;
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_the_legacy_cerebras_model_id() {
+        let mut cfg = RouterConfig::default();
+        let cerebras = cfg.models.iter_mut().find(|m| m.id == "cerebras").unwrap();
+        cerebras.litellm_model = "cerebras/llama3.3-70b".into();
+
+        assert!(migrate_legacy_cerebras_model(&mut cfg));
+        assert_eq!(
+            cfg.models
+                .iter()
+                .find(|m| m.id == "cerebras")
+                .unwrap()
+                .litellm_model,
+            "cerebras/llama-3.3-70b"
+        );
+        assert!(!migrate_legacy_cerebras_model(&mut cfg));
+    }
 }

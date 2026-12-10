@@ -40,8 +40,9 @@ fn set_status(app: &AppHandle, inner: &mut Inner, s: &str) {
 #[tauri::command]
 pub async fn get_config(app: AppHandle, state: State<'_, ProxyState>) -> Result<ConfigView, String> {
     let dir = data_dir(&app)?;
-    let config = config_gen::load(&dir);
-    if !config_gen::config_json_path(&dir).exists() {
+    let mut config = config_gen::load(&dir);
+    let migrated = config_gen::migrate_legacy_cerebras_model(&mut config);
+    if migrated || !config_gen::config_json_path(&dir).exists() {
         config_gen::save(&dir, &config)?;
     }
     let has_key = config.models.iter().map(|m| (m.env_var.clone(), secrets::has_api_key(&m.env_var))).collect();
@@ -98,7 +99,10 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
         return Err("Le proxy est déjà démarré".into());
     }
     let dir = data_dir(&app)?;
-    let cfg = config_gen::load(&dir);
+    let mut cfg = config_gen::load(&dir);
+    if config_gen::migrate_legacy_cerebras_model(&mut cfg) {
+        config_gen::save(&dir, &cfg)?;
+    }
     let active: Vec<_> = cfg.models.iter().filter(|m| m.enabled).collect();
     if active.is_empty() {
         return Err("Aucun modèle actif".into());
