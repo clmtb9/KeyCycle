@@ -38,6 +38,13 @@ export interface ModelVerification {
   models: ModelCheck[];
   recommended_model: string | null;
 }
+export interface Observation {
+  event: "attempt" | "success" | "failure";
+  model: string;
+  status?: number | null;
+  kind?: string;
+  quota?: Record<string, string>;
+}
 
 export const getConfig = () => invoke<ConfigView>("get_config");
 export const saveConfig = (config: RouterConfig) => invoke<void>("save_config", { config });
@@ -49,3 +56,4 @@ export const stopProxy = () => invoke<void>("stop_proxy");
 export const checkHealth = () => invoke<boolean>("check_health");
 export const onLog = (cb: (l: string) => void) => listen<string>("proxy-log", (e) => cb(e.payload));
 export const onStatus = (cb: (s: Status) => void) => listen<Status>("proxy-status", (e) => cb(e.payload));
+export const onObservation = (cb: (o: Observation) => void) => listen<Observation>("proxy-observation", (e) => cb(e.payload));

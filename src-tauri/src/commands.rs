@@ -15,7 +15,7 @@ pub struct ProxyState(pub Arc<Mutex<Inner>>);
 
 impl ProxyState {
     pub fn new() -> Self {
-        Self(Arc::new(Mutex::new(Inner { child: None, status: "stopped".into(), port: 4000 })))
+        Self(Arc::new(Mutex::new(Inner { child: None, status: "stopped".into(), port: 4001 })))
     }
 }
 
@@ -91,6 +91,13 @@ fn pipe_logs<R: AsyncRead + Unpin + Send + 'static>(app: AppHandle, r: R) {
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(r).lines();
         while let Ok(Some(l)) = lines.next_line().await {
+            if let Some(data) = l.strip_prefix("[keycycle-event] ") {
+                match serde_json::from_str::<serde_json::Value>(data) {
+                    Ok(event) => { let _ = app.emit("proxy-observation", event); }
+                    Err(e) => { let _ = app.emit("proxy-log", format!("[app] Observation invalide : {e}")); }
+                }
+                continue;
+            }
             let _ = app.emit("proxy-log", l);
         }
     });
@@ -454,6 +461,8 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
     let bin = if cfg.litellm_path.trim().is_empty() { "litellm".to_string() } else { cfg.litellm_path.clone() };
 
     let mut cmd = Command::new(&bin);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
     cmd.arg("--config").arg(&yaml).arg("--host").arg("127.0.0.1").arg("--port").arg(cfg.port.to_string())
         .envs(secrets_v)
         .env("LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY", "true")

@@ -1,6 +1,8 @@
-# KeyScale (LiteLLM Local Router pour Cline)
+# KeyCycle V2 (LiteLLM Local Router pour Cline)
 
-Application desktop légère construite avec **Tauri v2** et un front-end léger pour configurer, lancer, surveiller et arrêter un proxy **LiteLLM** en local (`http://localhost:4000`).
+Application desktop légère construite avec **Tauri v2** et un front-end léger pour configurer, lancer, surveiller et arrêter un proxy **LiteLLM** en local (`http://localhost:4001`).
+
+La V2 utilise une identité d'application et un trousseau distincts de la version précédente, ainsi que le port 4001. Elle ne modifie pas la configuration ni les clés de l'application existante : il faut renseigner à nouveau les clés dans la V2.
 
 Conçue spécifiquement pour le codage en mode agentique avec **Cline**, l'application fait tourner automatiquement plusieurs clés API gratuites avec équilibrage de charge, gestion du *cooldown* et bascule automatique (*fallback*) en cas d'erreur de quota (`429 Too Many Requests`).
 
@@ -13,8 +15,9 @@ Conçue spécifiquement pour le codage en mode agentique avec **Cline**, l'appli
 * **Vérification des modèles :** Interroge les catalogues API des fournisseurs, signale les modèles ou clés invalides avant lancement et recommande sans l'appliquer un modèle mieux orienté programmation.
 * **Sécurité des clés API (Trousseau système) :** Les clés API sont enregistrées dans le trousseau sécurisé de votre système d'exploitation (*Keychain* sur macOS, *Credential Manager* sur Windows, *Secret Service* sur Linux) via la crate Rust `keyring`. Elles ne sont **jamais** écrites en clair dans `config.yaml`, mais injectées dynamiquement dans les variables d'environnement du processus `litellm` au démarrage.
 * **Console de logs filtrée en direct :** Suivi temps réel des appels API avec filtre rapide sur les erreurs `429`, les mises en *cooldown* et les bascules de modèles, avec copie du journal dans le presse-papiers.
-* **Cycle de vie propre :** Vérifie la disponibilité du port `4000` avant le lancement et arrête automatiquement le sous-processus `litellm` à la fermeture de l'application pour éviter tout processus orphelin.
-* **Intégration Cline immédiate :** Bouton de copie rapide de l'URL locale (`http://localhost:4000/v1`).
+* **Suivi des appels :** Affiche le dernier modèle sollicité, les erreurs simplifiées et les derniers en-têtes de quota reçus des fournisseurs. Ces valeurs sont des instantanés, pas un solde en temps réel ; les quotas non communiqués restent inconnus.
+* **Cycle de vie propre :** Vérifie la disponibilité du port `4001` avant le lancement, masque la fenêtre console LiteLLM sous Windows et arrête son sous-processus à la fermeture.
+* **Intégration Cline immédiate :** Bouton de copie rapide de l'URL locale (`http://localhost:4001/v1`). Cline peut continuer à afficher l'alias configuré plutôt que le modèle réellement utilisé.
 
 ---
 
@@ -61,6 +64,7 @@ litellm-desktop-router/
    uv tool install 'litellm[proxy]'
    # ou : pip install 'litellm[proxy]'
    ```
+   Le suivi des appels et des quotas a été testé avec LiteLLM 1.113.1 ; les versions plus anciennes peuvent ne pas prendre en charge les callbacks nécessaires.
 2. **Rust & prérequis système Tauri v2** (pour compiler ou lancer en mode développement).
 3. Au moins une clé API gratuite (Google AI Studio, Mistral AI, Groq ou Cerebras).
 
@@ -80,11 +84,11 @@ cargo tauri dev
 
 ## Connecter l'application à Cline (VS Code)
 
-1. Ouvrez **KeyScale**, renseignez vos clés API dans le panneau **Fournisseurs** et cliquez sur **Démarrer**.
-2. Cliquez sur **Copier l'URL Cline** (`http://localhost:4000/v1`).
+1. Ouvrez **KeyCycle V2**, renseignez vos clés API dans le panneau **Fournisseurs** et cliquez sur **Démarrer**.
+2. Cliquez sur **Copier l'URL Cline** (`http://localhost:4001/v1`).
 3. Dans VS Code, ouvrez les paramètres de **Cline** (*Settings*) :
    * **API Provider :** `OpenAI Compatible`
-   * **Base URL :** `http://localhost:4000/v1`
+   * **Base URL :** `http://localhost:4001/v1`
    * **API Key :** `sk-local` (n'importe quelle valeur non vide)
    * **Model ID :** `code-gratuit`
 4. Lancez une tâche dans Cline : les requêtes passent désormais par votre proxy local avec bascule automatique en cas de limite de quota.

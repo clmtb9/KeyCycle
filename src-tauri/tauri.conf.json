@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "KeyScale",
+  "productName": "KeyCycle V2",
   "version": "0.1.0",
-  "identifier": "com.litellm.localrouter",
+  "identifier": "com.keycycle.v2",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "KeyScale", "width": 1000, "height": 780, "minWidth": 760, "minHeight": 560 }
+      { "title": "KeyCycle V2", "width": 1000, "height": 780, "minWidth": 760, "minHeight": 560 }
     ],
     "security": { "csp": null }
   },

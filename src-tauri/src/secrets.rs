@@ -1,6 +1,6 @@
 use keyring::Entry;
 
-const SERVICE: &str = "litellm-local-router";
+const SERVICE: &str = "keycycle-v2";
 
 fn entry(var: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, var).map_err(|e| e.to_string())

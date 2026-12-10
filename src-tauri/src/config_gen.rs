@@ -45,7 +45,7 @@ fn m(id: &str, name: &str, model: &str, env: &str, rpm: u32) -> ModelEntry {
 impl Default for RouterConfig {
     fn default() -> Self {
         Self {
-            port: 4000,
+            port: 4001,
             litellm_path: "litellm".into(),
             models: vec![
                 m("gemini", "code-gratuit", "gemini/gemini-2.5-flash-lite", "GEMINI_API_KEY", 10),
@@ -131,9 +131,15 @@ pub fn generate_yaml(dir: &Path, cfg: &RouterConfig) -> Result<PathBuf, String> 
     if !fallbacks.is_empty() {
         rs["fallbacks"] = Value::Array(fallbacks);
     }
-    let doc = json!({ "model_list": model_list, "router_settings": rs });
+    let doc = json!({
+        "model_list": model_list,
+        "router_settings": rs,
+        "litellm_settings": { "callbacks": ["keycycle_observer.observer"] }
+    });
     let yaml = serde_yaml::to_string(&doc).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("keycycle_observer.py"), include_str!("keycycle_observer.py"))
+        .map_err(|e| e.to_string())?;
     let p = config_yaml_path(dir);
     fs::write(&p, yaml).map_err(|e| e.to_string())?;
     Ok(p)
@@ -142,6 +148,28 @@ pub fn generate_yaml(dir: &Path, cfg: &RouterConfig) -> Result<PathBuf, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_config_loads_the_packaged_observer() {
+        let dir = std::env::temp_dir().join(format!(
+            "keycycle-v2-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let mut cfg = RouterConfig::default();
+        cfg.models[0].enabled = true;
+        let path = generate_yaml(&dir, &cfg).unwrap();
+        let yaml: Value = serde_yaml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(yaml["litellm_settings"]["callbacks"][0], "keycycle_observer.observer");
+        assert_eq!(yaml["model_list"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            fs::read_to_string(dir.join("keycycle_observer.py")).unwrap(),
+            include_str!("keycycle_observer.py")
+        );
+        fs::remove_file(dir.join("config.yaml")).unwrap();
+        fs::remove_file(dir.join("keycycle_observer.py")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn migrates_the_legacy_cerebras_model_id() {
