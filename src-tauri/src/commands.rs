@@ -32,6 +32,11 @@ pub struct ModelCheck {
     model: String,
     valid: Option<bool>,
     message: String,
+}
+
+#[derive(Serialize)]
+pub struct ModelVerification {
+    models: Vec<ModelCheck>,
     recommended_model: Option<String>,
 }
 
@@ -155,7 +160,15 @@ fn parameter_count(model: &str) -> u32 {
     0
 }
 
-fn best_coding_model(provider: &str, models: &[String]) -> Option<String> {
+fn normalized_model_id<'a>(provider: &str, model: &'a str) -> &'a str {
+    if provider == "gemini" {
+        model.strip_prefix("models/").unwrap_or(model)
+    } else {
+        model
+    }
+}
+
+fn best_coding_model(models: &[String]) -> Option<String> {
     models
         .iter()
         .filter(|model| {
@@ -173,12 +186,7 @@ fn best_coding_model(provider: &str, models: &[String]) -> Option<String> {
             .any(|token| name.contains(token))
         })
         .max_by_key(|model| {
-            let normalized = if provider == "gemini" {
-                model.strip_prefix("models/").unwrap_or(model)
-            } else {
-                model.as_str()
-            };
-            let name = normalized.to_lowercase();
+            let name = model.to_lowercase();
             let coding_specialized = ["codestral", "coder", "starcoder", "deepseek-coder", "code-"]
                 .iter()
                 .any(|token| name.contains(token));
@@ -200,13 +208,7 @@ fn best_coding_model(provider: &str, models: &[String]) -> Option<String> {
                 name,
             )
         })
-        .map(|model| {
-            if provider == "gemini" {
-                model.strip_prefix("models/").unwrap_or(model).to_owned()
-            } else {
-                model.clone()
-            }
-        })
+        .cloned()
 }
 
 async fn list_provider_models(
@@ -275,7 +277,6 @@ fn validate_model(
             model: model.litellm_model.clone(),
             valid: None,
             message: "Format attendu : fournisseur/modèle".into(),
-            recommended_model: None,
         };
     };
 
@@ -287,7 +288,6 @@ fn validate_model(
                 model: model.litellm_model.clone(),
                 valid: Some(false),
                 message: "Clé API refusée par le fournisseur".into(),
-                recommended_model: None,
             }
         }
         Err(ModelListError::Unavailable(message)) => {
@@ -296,27 +296,13 @@ fn validate_model(
                 model: model.litellm_model.clone(),
                 valid: None,
                 message: message.clone(),
-                recommended_model: None,
             }
         }
     };
-    let requested_model = if provider == "gemini" {
-        requested_model
-            .strip_prefix("models/")
-            .unwrap_or(requested_model)
-    } else {
-        requested_model
-    };
-    let found = listed.iter().any(|id| {
-        let id = if provider == "gemini" {
-            id.strip_prefix("models/").unwrap_or(id)
-        } else {
-            id
-        };
-        id == requested_model
-    });
-    let recommended_model =
-        best_coding_model(provider, listed).map(|id| format!("{provider}/{id}"));
+    let requested_model = normalized_model_id(provider, requested_model);
+    let found = listed
+        .iter()
+        .any(|id| normalized_model_id(provider, id) == requested_model);
 
     ModelCheck {
         id: model.id.clone(),
@@ -327,14 +313,13 @@ fn validate_model(
         } else {
             "Modèle absent de la liste du fournisseur".into()
         },
-        recommended_model,
     }
 }
 
 async fn validate_models(
     models: &[crate::config_gen::ModelEntry],
     api_keys: &[(String, String)],
-) -> Vec<ModelCheck> {
+) -> ModelVerification {
     let mut checks = Vec::with_capacity(models.len());
     let mut model_lists: HashMap<(String, String), Result<Vec<String>, ModelListError>> =
         HashMap::new();
@@ -364,11 +349,28 @@ async fn validate_models(
                 .expect("model list is cached before validation"),
         ));
     }
-    checks
+    let candidates: Vec<String> = model_lists
+        .iter()
+        .filter_map(|((provider, _), result)| {
+            result.as_ref().ok().map(|models| {
+                models
+                    .iter()
+                    .map(|model| {
+                        format!("{provider}/{}", normalized_model_id(provider, model))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .flatten()
+        .collect();
+    ModelVerification {
+        models: checks,
+        recommended_model: best_coding_model(&candidates),
+    }
 }
 
 #[tauri::command]
-pub async fn verify_models(config: RouterConfig) -> Result<Vec<ModelCheck>, String> {
+pub async fn verify_models(config: RouterConfig) -> Result<ModelVerification, String> {
     let env_vars: Vec<String> = config
         .models
         .iter()
@@ -410,8 +412,9 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
             missing_keys.join(", ")
         ));
     }
-    let checks = validate_models(&active, &secrets_v).await;
-    let invalid: Vec<_> = checks
+    let verification = validate_models(&active, &secrets_v).await;
+    let invalid: Vec<_> = verification
+        .models
         .iter()
         .filter(|check| check.valid == Some(false))
         .map(|check| format!("{} ({})", check.model, check.message))
@@ -422,7 +425,11 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
             invalid.join(", ")
         ));
     }
-    for check in checks.iter().filter(|check| check.valid.is_none()) {
+    for check in verification
+        .models
+        .iter()
+        .filter(|check| check.valid.is_none())
+    {
         let _ = app.emit(
             "proxy-log",
             format!(
@@ -431,19 +438,12 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
             ),
         );
     }
-    for check in checks.iter().filter(|check| {
-        check.valid == Some(true)
-            && check
-                .recommended_model
-                .as_deref()
-                .is_some_and(|recommended| recommended != check.model)
-    }) {
+    if let Some(recommended_model) = verification.recommended_model.as_deref() {
         let _ = app.emit(
             "proxy-log",
             format!(
-                "[app] Suggestion programmation pour {} : {}",
-                check.model,
-                check.recommended_model.as_deref().unwrap_or_default()
+                "[app] Meilleure recommandation disponible pour la programmation : {}",
+                recommended_model
             ),
         );
     }
@@ -564,15 +564,15 @@ mod tests {
             "codestral-latest".into(),
             "open-coder-32b".into(),
         ];
-        assert_eq!(
-            best_coding_model("mistral", &candidates).as_deref(),
-            Some("codestral-latest")
-        );
+        assert_eq!(best_coding_model(&candidates).as_deref(), Some("codestral-latest"));
 
-        let general = vec!["gpt-oss-20b".into(), "gpt-oss-120b".into()];
+        let general = vec![
+            "cerebras/gpt-oss-20b".into(),
+            "groq/openai/gpt-oss-120b".into(),
+        ];
         assert_eq!(
-            best_coding_model("cerebras", &general).as_deref(),
-            Some("gpt-oss-120b")
+            best_coding_model(&general).as_deref(),
+            Some("groq/openai/gpt-oss-120b")
         );
     }
 }

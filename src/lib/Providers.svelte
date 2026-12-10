@@ -9,6 +9,7 @@
   let msg = $state("");
   let newFb = $state<Record<string, string>>({});
   let checks = $state<Record<string, ModelCheck>>({});
+  let recommendation = $state<string | null>(null);
   let verifying = $state(false);
 
   const aliases = $derived([...new Set(config.models.map((m) => m.model_name))]);
@@ -29,10 +30,13 @@
     verifying = true;
     msg = "";
     checks = {};
+    recommendation = null;
     try {
       const snapshot = $state.snapshot(config) as RouterConfig;
       await api.saveConfig(snapshot);
-      checks = Object.fromEntries((await api.verifyModels(snapshot)).map((check) => [check.id, check]));
+      const result = await api.verifyModels(snapshot);
+      checks = Object.fromEntries(result.models.map((check) => [check.id, check]));
+      recommendation = result.recommended_model;
     } catch (e) {
       msg = String(e);
     } finally {
@@ -75,6 +79,9 @@
   <div class="row"><h3>Fournisseurs</h3><span style="flex:1"></span><button onclick={verifyModels} disabled={verifying}>{verifying ? "Vérification…" : "Vérifier les modèles"}</button><button onclick={addModel} disabled={locked}>+ Ajouter</button></div>
   <div class="mute">La suggestion privilégie les modèles orientés code, puis les variantes récentes et puissantes. Elle ne modifie pas la configuration.</div>
   {#if msg}<div class="bad">{msg}</div>{/if}
+  {#if recommendation}
+    <div class="recommendation">Meilleure recommandation disponible pour la programmation : <code>{recommendation}</code></div>
+  {/if}
   <div class="scroll">
     {#each config.models as m, i (m.id)}
       {@const check = checks[m.id]}
@@ -102,11 +109,6 @@
           <div class="validation" class:valid={check.valid === true} class:invalid={check.valid === false} class:unknown={check.valid === null}>
             <span>{check.valid === true ? "✓ Modèle disponible" : check.valid === false ? "✗ Vérification échouée" : "⚠ Non vérifié"}</span>
             <span>{check.message}</span>
-            {#if check.recommended_model && check.recommended_model !== m.litellm_model}
-              <span>Suggestion code : <code>{check.recommended_model}</code></span>
-            {:else if check.recommended_model}
-              <span>Meilleure suggestion code selon le classement : <code>{check.recommended_model}</code></span>
-            {/if}
           </div>
         {/if}
       </div>
@@ -149,4 +151,5 @@
   .valid { color: var(--ok); }
   .invalid { color: var(--err); }
   .unknown { color: var(--warn); }
+  .recommendation { padding: 8px; border: 1px solid var(--ok); border-radius: 6px; color: var(--ok); }
 </style>
