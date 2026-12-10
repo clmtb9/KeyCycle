@@ -1,6 +1,6 @@
 <script lang="ts">
   import * as api from "./api";
-  import type { RouterConfig } from "./api";
+  import type { ModelCheck, RouterConfig } from "./api";
 
   let { config = $bindable(), hasKey = $bindable(), onchange, locked }:
     { config: RouterConfig; hasKey: Record<string, boolean>; onchange: () => void; locked: boolean } = $props();
@@ -8,6 +8,8 @@
   let keyInputs = $state<Record<string, string>>({});
   let msg = $state("");
   let newFb = $state<Record<string, string>>({});
+  let checks = $state<Record<string, ModelCheck>>({});
+  let verifying = $state(false);
 
   const aliases = $derived([...new Set(config.models.map((m) => m.model_name))]);
 
@@ -22,6 +24,20 @@
   }
   async function delKey(env: string) {
     try { hasKey[env] = await api.deleteApiKey(env); } catch (e) { msg = String(e); }
+  }
+  async function verifyModels() {
+    verifying = true;
+    msg = "";
+    checks = {};
+    try {
+      const snapshot = $state.snapshot(config) as RouterConfig;
+      await api.saveConfig(snapshot);
+      checks = Object.fromEntries((await api.verifyModels(snapshot)).map((check) => [check.id, check]));
+    } catch (e) {
+      msg = String(e);
+    } finally {
+      verifying = false;
+    }
   }
   function addModel() {
     config.models.push({
@@ -56,10 +72,12 @@
 </script>
 
 <section class="panel col">
-  <div class="row"><h3>Fournisseurs</h3><span style="flex:1"></span><button onclick={addModel} disabled={locked}>+ Ajouter</button></div>
+  <div class="row"><h3>Fournisseurs</h3><span style="flex:1"></span><button onclick={verifyModels} disabled={verifying}>{verifying ? "Vérification…" : "Vérifier les modèles"}</button><button onclick={addModel} disabled={locked}>+ Ajouter</button></div>
+  <div class="mute">La suggestion privilégie les modèles orientés code, puis les variantes récentes et puissantes. Elle ne modifie pas la configuration.</div>
   {#if msg}<div class="bad">{msg}</div>{/if}
   <div class="scroll">
     {#each config.models as m, i (m.id)}
+      {@const check = checks[m.id]}
       <div class="item" class:off={!m.enabled}>
         <div class="row">
           <label class="row"><input type="checkbox" bind:checked={m.enabled} onchange={onchange} disabled={locked} />
@@ -80,6 +98,17 @@
           <button onclick={() => saveKey(m.env_var)} disabled={!keyInputs[m.env_var]}>Enregistrer</button>
           {#if hasKey[m.env_var]}<button class="danger" onclick={() => delKey(m.env_var)}>Supprimer</button>{/if}
         </div>
+        {#if check}
+          <div class="validation" class:valid={check.valid === true} class:invalid={check.valid === false} class:unknown={check.valid === null}>
+            <span>{check.valid === true ? "✓ Modèle disponible" : check.valid === false ? "✗ Vérification échouée" : "⚠ Non vérifié"}</span>
+            <span>{check.message}</span>
+            {#if check.recommended_model && check.recommended_model !== m.litellm_model}
+              <span>Suggestion code : <code>{check.recommended_model}</code></span>
+            {:else if check.recommended_model}
+              <span>Meilleure suggestion code selon le classement : <code>{check.recommended_model}</code></span>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/each}
 
@@ -116,4 +145,8 @@
   .grow { flex: 1; min-width: 0; }
   .ok { color: var(--ok); white-space: nowrap; }
   .bad { color: var(--err); }
+  .validation { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+  .valid { color: var(--ok); }
+  .invalid { color: var(--err); }
+  .unknown { color: var(--warn); }
 </style>

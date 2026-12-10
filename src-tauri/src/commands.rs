@@ -26,6 +26,21 @@ pub struct ConfigView {
     status: String,
 }
 
+#[derive(Clone, Serialize)]
+pub struct ModelCheck {
+    id: String,
+    model: String,
+    valid: Option<bool>,
+    message: String,
+    recommended_model: Option<String>,
+}
+
+#[derive(Clone)]
+enum ModelListError {
+    RejectedCredentials,
+    Unavailable(String),
+}
+
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let d = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -92,6 +107,277 @@ async fn health_ok(port: u16) -> bool {
     false
 }
 
+fn parse_model_ids(provider: &str, body: &serde_json::Value) -> Option<Vec<String>> {
+    let (list_key, id_key) = if provider == "gemini" {
+        ("models", "name")
+    } else {
+        ("data", "id")
+    };
+    let entries = body.get(list_key)?.as_array()?;
+    Some(
+        entries
+            .iter()
+            .filter(|entry| {
+                provider != "gemini"
+                    || entry
+                        .get("supportedGenerationMethods")
+                        .and_then(serde_json::Value::as_array)
+                        .map_or(true, |methods| {
+                            methods
+                                .iter()
+                                .any(|method| method.as_str() == Some("generateContent"))
+                        })
+            })
+            .filter_map(|entry| entry.get(id_key)?.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+fn parameter_count(model: &str) -> u32 {
+    let bytes = model.as_bytes();
+    for (start, byte) in bytes.iter().enumerate() {
+        if !byte.is_ascii_digit() {
+            continue;
+        }
+        let mut end = start;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if bytes
+            .get(end)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(&b'b'))
+        {
+            if let Ok(count) = model[start..end].parse() {
+                return count;
+            }
+        }
+    }
+    0
+}
+
+fn best_coding_model(provider: &str, models: &[String]) -> Option<String> {
+    models
+        .iter()
+        .filter(|model| {
+            let name = model.to_lowercase();
+            ![
+                "embedding",
+                "whisper",
+                "transcribe",
+                "speech",
+                "audio",
+                "moderation",
+                "guard",
+            ]
+            .iter()
+            .any(|token| name.contains(token))
+        })
+        .max_by_key(|model| {
+            let normalized = if provider == "gemini" {
+                model.strip_prefix("models/").unwrap_or(model)
+            } else {
+                model.as_str()
+            };
+            let name = normalized.to_lowercase();
+            let coding_specialized = ["codestral", "coder", "starcoder", "deepseek-coder", "code-"]
+                .iter()
+                .any(|token| name.contains(token));
+            let high_capability = [
+                "latest",
+                "pro",
+                "max",
+                "ultra",
+                "large",
+                "reasoning",
+                "gpt-oss",
+            ]
+            .iter()
+            .any(|token| name.contains(token));
+            (
+                coding_specialized,
+                high_capability,
+                parameter_count(&name),
+                name,
+            )
+        })
+        .map(|model| {
+            if provider == "gemini" {
+                model.strip_prefix("models/").unwrap_or(model).to_owned()
+            } else {
+                model.clone()
+            }
+        })
+}
+
+async fn list_provider_models(
+    provider: &str,
+    api_key: &str,
+) -> Result<Vec<String>, ModelListError> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| ModelListError::Unavailable("Client HTTP indisponible".into()))?;
+
+    let request = match provider {
+        "gemini" => client
+            .get("https://generativelanguage.googleapis.com/v1beta/models")
+            .query(&[("pageSize", "1000")])
+            .header("x-goog-api-key", api_key),
+        "mistral" => client
+            .get("https://api.mistral.ai/v1/models")
+            .bearer_auth(api_key),
+        "groq" => client
+            .get("https://api.groq.com/openai/v1/models")
+            .bearer_auth(api_key),
+        "cerebras" => client
+            .get("https://api.cerebras.ai/v1/models")
+            .bearer_auth(api_key),
+        _ => {
+            return Err(ModelListError::Unavailable(format!(
+                "Vérification non prise en charge pour {provider}"
+            )))
+        }
+    };
+
+    let response = request
+        .send()
+        .await
+        .map_err(|_| ModelListError::Unavailable(format!("API {provider} injoignable")))?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED
+        || response.status() == reqwest::StatusCode::FORBIDDEN
+    {
+        return Err(ModelListError::RejectedCredentials);
+    }
+    if !response.status().is_success() {
+        return Err(ModelListError::Unavailable(format!(
+            "API {provider}: HTTP {}",
+            response.status()
+        )));
+    }
+
+    let body = response
+        .text()
+        .await
+        .map_err(|_| ModelListError::Unavailable("Réponse API illisible".into()))?;
+    let body: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| ModelListError::Unavailable("Réponse API JSON invalide".into()))?;
+    parse_model_ids(provider, &body)
+        .ok_or_else(|| ModelListError::Unavailable("Liste de modèles absente".into()))
+}
+
+fn validate_model(
+    model: &crate::config_gen::ModelEntry,
+    result: &Result<Vec<String>, ModelListError>,
+) -> ModelCheck {
+    let Some((provider, requested_model)) = model.litellm_model.split_once('/') else {
+        return ModelCheck {
+            id: model.id.clone(),
+            model: model.litellm_model.clone(),
+            valid: None,
+            message: "Format attendu : fournisseur/modèle".into(),
+            recommended_model: None,
+        };
+    };
+
+    let listed = match result {
+        Ok(models) => models,
+        Err(ModelListError::RejectedCredentials) => {
+            return ModelCheck {
+                id: model.id.clone(),
+                model: model.litellm_model.clone(),
+                valid: Some(false),
+                message: "Clé API refusée par le fournisseur".into(),
+                recommended_model: None,
+            }
+        }
+        Err(ModelListError::Unavailable(message)) => {
+            return ModelCheck {
+                id: model.id.clone(),
+                model: model.litellm_model.clone(),
+                valid: None,
+                message: message.clone(),
+                recommended_model: None,
+            }
+        }
+    };
+    let requested_model = if provider == "gemini" {
+        requested_model
+            .strip_prefix("models/")
+            .unwrap_or(requested_model)
+    } else {
+        requested_model
+    };
+    let found = listed.iter().any(|id| {
+        let id = if provider == "gemini" {
+            id.strip_prefix("models/").unwrap_or(id)
+        } else {
+            id
+        };
+        id == requested_model
+    });
+    let recommended_model =
+        best_coding_model(provider, listed).map(|id| format!("{provider}/{id}"));
+
+    ModelCheck {
+        id: model.id.clone(),
+        model: model.litellm_model.clone(),
+        valid: Some(found),
+        message: if found {
+            "Modèle disponible".into()
+        } else {
+            "Modèle absent de la liste du fournisseur".into()
+        },
+        recommended_model,
+    }
+}
+
+async fn validate_models(
+    models: &[crate::config_gen::ModelEntry],
+    api_keys: &[(String, String)],
+) -> Vec<ModelCheck> {
+    let mut checks = Vec::with_capacity(models.len());
+    let mut model_lists: HashMap<(String, String), Result<Vec<String>, ModelListError>> =
+        HashMap::new();
+    for model in models {
+        let (provider, _) = model.litellm_model.split_once('/').unwrap_or(("", ""));
+        let cache_key = (provider.to_owned(), model.env_var.clone());
+        if !model_lists.contains_key(&cache_key) {
+            let api_key = api_keys
+                .iter()
+                .find(|(env_var, _)| env_var == &model.env_var)
+                .map(|(_, key)| key.as_str());
+            let result = if provider.is_empty() {
+                Err(ModelListError::Unavailable(
+                    "Format attendu : fournisseur/modèle".into(),
+                ))
+            } else if let Some(api_key) = api_key {
+                list_provider_models(provider, api_key).await
+            } else {
+                Err(ModelListError::Unavailable("Clé API absente".into()))
+            };
+            model_lists.insert(cache_key.clone(), result);
+        }
+        checks.push(validate_model(
+            model,
+            model_lists
+                .get(&cache_key)
+                .expect("model list is cached before validation"),
+        ));
+    }
+    checks
+}
+
+#[tauri::command]
+pub async fn verify_models(config: RouterConfig) -> Result<Vec<ModelCheck>, String> {
+    let env_vars: Vec<String> = config
+        .models
+        .iter()
+        .map(|model| model.env_var.clone())
+        .collect();
+    let api_keys = secrets::collect_secrets(&env_vars);
+    Ok(validate_models(&config.models, &api_keys).await)
+}
+
 #[tauri::command]
 pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result<(), String> {
     let mut g = state.0.lock().await;
@@ -103,14 +389,63 @@ pub async fn start_proxy(app: AppHandle, state: State<'_, ProxyState>) -> Result
     if config_gen::migrate_legacy_cerebras_model(&mut cfg) {
         config_gen::save(&dir, &cfg)?;
     }
-    let active: Vec<_> = cfg.models.iter().filter(|m| m.enabled).collect();
+    let active: Vec<_> = cfg.models.iter().filter(|m| m.enabled).cloned().collect();
     if active.is_empty() {
         return Err("Aucun modèle actif".into());
     }
     let vars: Vec<String> = active.iter().map(|m| m.env_var.clone()).collect();
     let secrets_v = secrets::collect_secrets(&vars);
-    if !active.iter().any(|m| secrets_v.iter().any(|(v, _)| v == &m.env_var)) {
-        return Err("Aucun modèle actif n'a de clé API enregistrée".into());
+    let missing_keys: Vec<_> = active
+        .iter()
+        .filter(|model| {
+            !secrets_v
+                .iter()
+                .any(|(env_var, _)| env_var == &model.env_var)
+        })
+        .map(|model| model.litellm_model.as_str())
+        .collect();
+    if !missing_keys.is_empty() {
+        return Err(format!(
+            "Clé API manquante pour : {}",
+            missing_keys.join(", ")
+        ));
+    }
+    let checks = validate_models(&active, &secrets_v).await;
+    let invalid: Vec<_> = checks
+        .iter()
+        .filter(|check| check.valid == Some(false))
+        .map(|check| format!("{} ({})", check.model, check.message))
+        .collect();
+    if !invalid.is_empty() {
+        return Err(format!(
+            "Vérification des modèles échouée : {}",
+            invalid.join(", ")
+        ));
+    }
+    for check in checks.iter().filter(|check| check.valid.is_none()) {
+        let _ = app.emit(
+            "proxy-log",
+            format!(
+                "[app] Modèle {} non vérifié : {}",
+                check.model, check.message
+            ),
+        );
+    }
+    for check in checks.iter().filter(|check| {
+        check.valid == Some(true)
+            && check
+                .recommended_model
+                .as_deref()
+                .is_some_and(|recommended| recommended != check.model)
+    }) {
+        let _ = app.emit(
+            "proxy-log",
+            format!(
+                "[app] Suggestion programmation pour {} : {}",
+                check.model,
+                check.recommended_model.as_deref().unwrap_or_default()
+            ),
+        );
     }
     if TcpListener::bind(("127.0.0.1", cfg.port)).is_err() {
         return Err(format!("Le port {} est déjà utilisé", cfg.port));
@@ -195,4 +530,49 @@ pub async fn check_health(state: State<'_, ProxyState>) -> Result<bool, String> 
         (g.port, g.child.is_some())
     };
     Ok(alive && health_ok(port).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_google_and_openai_compatible_model_lists() {
+        let google = json!({
+            "models": [
+                { "name": "models/gemini-chat", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-embedding", "supportedGenerationMethods": ["embedContent"] }
+            ]
+        });
+        assert_eq!(
+            parse_model_ids("gemini", &google).unwrap(),
+            vec!["models/gemini-chat"]
+        );
+
+        let openai_compatible = json!({ "data": [{ "id": "openai/gpt-oss-120b" }] });
+        assert_eq!(
+            parse_model_ids("cerebras", &openai_compatible).unwrap(),
+            vec!["openai/gpt-oss-120b"]
+        );
+    }
+
+    #[test]
+    fn ranks_code_specialists_before_general_models() {
+        let candidates = vec![
+            "mistral-large-latest".into(),
+            "codestral-latest".into(),
+            "open-coder-32b".into(),
+        ];
+        assert_eq!(
+            best_coding_model("mistral", &candidates).as_deref(),
+            Some("codestral-latest")
+        );
+
+        let general = vec!["gpt-oss-20b".into(), "gpt-oss-120b".into()];
+        assert_eq!(
+            best_coding_model("cerebras", &general).as_deref(),
+            Some("gpt-oss-120b")
+        );
+    }
 }

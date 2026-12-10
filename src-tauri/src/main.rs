@@ -17,6 +17,7 @@ fn main() {
             commands::start_proxy,
             commands::stop_proxy,
             commands::check_health,
+            commands::verify_models,
         ])
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { .. } = ev {

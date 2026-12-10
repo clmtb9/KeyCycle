@@ -13,7 +13,7 @@
 </script>
 
 <header class="panel row">
-  <strong>LiteLLM Local Router</strong>
+  <strong>KeyScale</strong>
   <span class="badge {status}">● {label[status]}</span>
   <span class="mute">Port <code>{port}</code></span>
   <span style="flex:1"></span>

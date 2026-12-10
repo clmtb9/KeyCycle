@@ -28,9 +28,17 @@ export interface ConfigView {
   has_key: Record<string, boolean>;
   status: Status;
 }
+export interface ModelCheck {
+  id: string;
+  model: string;
+  valid: boolean | null;
+  message: string;
+  recommended_model: string | null;
+}
 
 export const getConfig = () => invoke<ConfigView>("get_config");
 export const saveConfig = (config: RouterConfig) => invoke<void>("save_config", { config });
+export const verifyModels = (config: RouterConfig) => invoke<ModelCheck[]>("verify_models", { config });
 export const setApiKey = (envVar: string, value: string) => invoke<boolean>("set_api_key", { envVar, value });
 export const deleteApiKey = (envVar: string) => invoke<boolean>("delete_api_key", { envVar });
 export const startProxy = () => invoke<void>("start_proxy");

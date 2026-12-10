@@ -1,4 +1,4 @@
-# LiteLLM Local Router (Desktop App pour Cline)
+# KeyScale (LiteLLM Local Router pour Cline)
 
 Application desktop légère construite avec **Tauri v2** et un front-end léger pour configurer, lancer, surveiller et arrêter un proxy **LiteLLM** en local (`http://localhost:4000`).
 
@@ -10,8 +10,9 @@ Conçue spécifiquement pour le codage en mode agentique avec **Cline**, l'appli
 
 * **Contrôle en un clic :** Démarrage, arrêt et redémarrage propre du serveur proxy LiteLLM depuis une interface légère.
 * **Rotation & Fallbacks automatiques :** Regroupe plusieurs fournisseurs gratuits sous un même alias de modèle (`code-gratuit`) et bascule automatiquement vers un modèle de secours (`code-secours`) en cas de limite de requêtes atteinte (`429`).
+* **Vérification des modèles :** Interroge les catalogues API des fournisseurs, signale les modèles ou clés invalides avant lancement et recommande sans l'appliquer un modèle mieux orienté programmation.
 * **Sécurité des clés API (Trousseau système) :** Les clés API sont enregistrées dans le trousseau sécurisé de votre système d'exploitation (*Keychain* sur macOS, *Credential Manager* sur Windows, *Secret Service* sur Linux) via la crate Rust `keyring`. Elles ne sont **jamais** écrites en clair dans `config.yaml`, mais injectées dynamiquement dans les variables d'environnement du processus `litellm` au démarrage.
-* **Console de logs filtrée en direct :** Suivi temps réel des appels API avec filtre rapide sur les erreurs `429`, les mises en *cooldown* et les bascules de modèles.
+* **Console de logs filtrée en direct :** Suivi temps réel des appels API avec filtre rapide sur les erreurs `429`, les mises en *cooldown* et les bascules de modèles, avec copie du journal dans le presse-papiers.
 * **Cycle de vie propre :** Vérifie la disponibilité du port `4000` avant le lancement et arrête automatiquement le sous-processus `litellm` à la fermeture de l'application pour éviter tout processus orphelin.
 * **Intégration Cline immédiate :** Bouton de copie rapide de l'URL locale (`http://localhost:4000/v1`).
 
@@ -79,7 +80,7 @@ cargo tauri dev
 
 ## Connecter l'application à Cline (VS Code)
 
-1. Ouvrez **LiteLLM Local Router**, renseignez vos clés API dans le panneau **Fournisseurs** et cliquez sur **Démarrer**.
+1. Ouvrez **KeyScale**, renseignez vos clés API dans le panneau **Fournisseurs** et cliquez sur **Démarrer**.
 2. Cliquez sur **Copier l'URL Cline** (`http://localhost:4000/v1`).
 3. Dans VS Code, ouvrez les paramètres de **Cline** (*Settings*) :
    * **API Provider :** `OpenAI Compatible`
