@@ -48,10 +48,10 @@ impl Default for RouterConfig {
             port: 4000,
             litellm_path: "litellm".into(),
             models: vec![
-                m("gemini", "code-gratuit", "gemini/gemini-2.5-flash", "GEMINI_API_KEY", 10),
+                m("gemini", "code-gratuit", "gemini/gemini-2.5-flash-lite", "GEMINI_API_KEY", 10),
                 m("mistral", "code-gratuit", "mistral/codestral-latest", "MISTRAL_API_KEY", 15),
-                m("groq", "code-gratuit", "groq/llama-3.3-70b-versatile", "GROQ_API_KEY", 30),
-                m("cerebras", "code-secours", "cerebras/llama3.3-70b", "CEREBRAS_API_KEY", 30),
+                m("groq", "code-gratuit", "groq/openai/gpt-oss-120b", "GROQ_API_KEY", 30),
+                m("cerebras", "code-secours", "cerebras/gpt-oss-120b", "CEREBRAS_API_KEY", 30),
             ],
             routing_strategy: "simple-shuffle".into(),
             num_retries: 2,
